@@ -8,6 +8,7 @@ const path = require('path');
 
 let steps = 0;
 let stepLimit = 0;
+let probeStepCap = 0;
 let nodes = 0;
 let nodeLimit = 0;
 
@@ -189,7 +190,7 @@ function propagate(g, W, H, rows, cols, cache) {
 function probe(g, W, H, rows, cols, cache, trialBudget) {
   let trials = 0;
   let progress = true;
-  while (progress && trials < trialBudget && steps < stepLimit) {
+  while (progress && trials < trialBudget && steps < probeStepCap) {
     progress = false;
     const cells = [];
     const rowU = new Array(H).fill(0);
@@ -206,7 +207,7 @@ function probe(g, W, H, rows, cols, cache, trialBudget) {
     }
     cells.sort(function (a, b) { return a[0] - b[0]; });
     for (let ci = 0; ci < cells.length; ci++) {
-      if (trials >= trialBudget || steps >= stepLimit) break;
+      if (trials >= trialBudget || steps >= probeStepCap) break;
       const r = cells[ci][1];
       const c = cells[ci][2];
       if (g[r][c] !== -1) continue;
@@ -303,6 +304,10 @@ function solvePuzzle(puz) {
   const g = [];
   for (let r = 0; r < H; r++) g.push(new Int8Array(W).fill(-1));
   stepLimit = 150000 + area * 40;
+  // Probing is the expensive phase (two full propagations per trial) and
+  // can starve DFS, which actually finishes puzzles: cap probing at 35%
+  // of the step budget so DFS always keeps the majority.
+  probeStepCap = Math.floor(stepLimit * 0.35);
   steps = 0;
   nodeLimit = 4000;
   nodes = 0;
