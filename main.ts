@@ -267,11 +267,113 @@ function chooseCell(g, W, H) {
   return best;
 }
 
+// Enumerate all placements of a line consistent with its known cells,
+// stopping after `cap` placements. Returns the placements (each an
+// Int8Array of 0/1). With few unknown cells the count is small, which is
+// exactly when line branching is useful.
+function enumPlacements(clues, cells, cap) {
+  const n = cells.length;
+  const k = clues.length;
+  const out = [];
+  const cur = new Int8Array(n).fill(0);
+  const suffixSum = new Array(k + 1).fill(0);
+  for (let j = k - 1; j >= 0; j--) suffixSum[j] = suffixSum[j + 1] + clues[j];
+  function rec(j, pos) {
+    if (out.length >= cap) return;
+    if (j === k) {
+      for (let i = pos; i < n; i++) {
+        if (cells[i] === 1) return;
+      }
+      out.push(Int8Array.from(cur));
+      return;
+    }
+    const len = clues[j];
+    // Space still needed after this block: one separator + rest blocks.
+    const rest = suffixSum[j + 1] + (k - j - 2 > 0 ? k - j - 2 : 0);
+    for (let s = pos; s + len <= n; s++) {
+      if (j + 1 < k && s + len + 1 + rest > n) break;
+      let ok = true;
+      for (let i = pos; i < s; i++) {
+        if (cells[i] === 1) { ok = false; break; }
+      }
+      if (!ok) break;
+      for (let i = s; i < s + len; i++) {
+        if (cells[i] === 0) { ok = false; break; }
+      }
+      if (!ok) continue;
+      if (s + len < n && cells[s + len] === 1) continue;
+      for (let i = s; i < s + len; i++) cur[i] = 1;
+      rec(j + 1, s + len + 1);
+      for (let i = s; i < s + len; i++) cur[i] = 0;
+      if (out.length >= cap) return;
+    }
+  }
+  rec(0, 0);
+  return out;
+}
+
+// Pick the row/column (with 1..10 unknown cells) that has the fewest
+// consistent placements (>1). Null when no such line exists.
+function chooseLineBranch(g, W, H, rows, cols) {
+  let best = null;
+  let bestCount = Infinity;
+  const colBuf = new Int8Array(H);
+  for (let r = 0; r < H; r++) {
+    let u = 0;
+    for (let c = 0; c < W; c++) if (g[r][c] === -1) u++;
+    if (u === 0 || u > 10) continue;
+    const pl = enumPlacements(rows[r], g[r], 129);
+    steps += pl.length;
+    if (pl.length > 1 && pl.length < bestCount) {
+      bestCount = pl.length;
+      best = { isRow: true, idx: r, placements: pl };
+      if (bestCount === 2) return best;
+    }
+  }
+  for (let c = 0; c < W; c++) {
+    let u = 0;
+    for (let r = 0; r < H; r++) if (g[r][c] === -1) u++;
+    if (u === 0 || u > 10) continue;
+    for (let r = 0; r < H; r++) colBuf[r] = g[r][c];
+    const pl = enumPlacements(cols[c], colBuf, 129);
+    steps += pl.length;
+    if (pl.length > 1 && pl.length < bestCount) {
+      bestCount = pl.length;
+      best = { isRow: false, idx: c, placements: pl };
+      if (bestCount === 2) return best;
+    }
+  }
+  return best;
+}
+
+function applyPlacement(g, line, placement) {
+  if (line.isRow) {
+    const row = g[line.idx];
+    for (let i = 0; i < placement.length; i++) row[i] = placement[i];
+  } else {
+    for (let i = 0; i < placement.length; i++) g[i][line.idx] = placement[i];
+  }
+}
+
 function dfs(g, W, H, rows, cols, cache) {
   if (nodes >= nodeLimit || steps >= stepLimit) return null;
   nodes++;
   if (!propagate(g, W, H, rows, cols, cache)) return null;
   if (steps >= stepLimit) return null;
+  if (isComplete(g)) return g;
+  // Branch on a whole line first: one placement commits many cells, so
+  // propagation bites far harder than single-cell guessing.
+  const line = chooseLineBranch(g, W, H, rows, cols);
+  if (line) {
+    for (let pi = 0; pi < line.placements.length; pi++) {
+      const g2 = cloneGrid(g);
+      applyPlacement(g2, line, line.placements[pi]);
+      const res = dfs(g2, W, H, rows, cols, cache);
+      if (res) return res;
+      if (nodes >= nodeLimit || steps >= stepLimit) return null;
+    }
+    return null;
+  }
   const cell = chooseCell(g, W, H);
   if (!cell) return g;
   const r = cell[0];
