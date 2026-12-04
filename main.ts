@@ -302,11 +302,11 @@ function solvePuzzle(puz) {
   const cache = new Map();
   const g = [];
   for (let r = 0; r < H; r++) g.push(new Int8Array(W).fill(-1));
-  stepLimit = 40000 + area * 10;
+  stepLimit = 150000 + area * 40;
   steps = 0;
   nodeLimit = 4000;
   nodes = 0;
-  const trialBudget = Math.min(1200, 150 + Math.floor(area / 4));
+  const trialBudget = Math.min(3000, 300 + Math.floor(area / 2));
   propagate(g, W, H, puz.rows, puz.cols, cache);
   probe(g, W, H, puz.rows, puz.cols, cache, trialBudget);
   let solved = null;
