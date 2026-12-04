@@ -278,8 +278,12 @@ function enumPlacements(clues, cells, cap) {
   const cur = new Int8Array(n).fill(0);
   const suffixSum = new Array(k + 1).fill(0);
   for (let j = k - 1; j >= 0; j--) suffixSum[j] = suffixSum[j + 1] + clues[j];
+  let calls = 0;
+  let aborted = false;
   function rec(j, pos) {
-    if (out.length >= cap) return;
+    if (aborted || out.length >= cap) return;
+    calls++;
+    if (calls > 20000) { aborted = true; return; }
     if (j === k) {
       for (let i = pos; i < n; i++) {
         if (cells[i] === 1) return;
@@ -309,7 +313,84 @@ function enumPlacements(clues, cells, cap) {
     }
   }
   rec(0, 0);
+  steps += calls;
+  if (aborted) return null;
   return out;
+}
+
+// Line-placement probing: for each line with few consistent placements,
+// try every placement with full propagation; placements that contradict
+// are eliminated, and cells equal across all survivors are adopted.
+// Stronger than single-cell probing on lines propagation alone stalls on.
+function lineProbe(g, W, H, rows, cols, cache, budgetSteps) {
+  const startSteps = steps;
+  const colBuf = new Int8Array(H);
+  let progress = true;
+  let passes = 0;
+  while (progress && passes < 3 && steps - startSteps < budgetSteps) {
+    progress = false;
+    passes++;
+    for (let r = 0; r < H; r++) {
+      if (steps - startSteps >= budgetSteps) break;
+      let u = 0;
+      for (let c = 0; c < W; c++) if (g[r][c] === -1) u++;
+      if (u === 0) continue;
+      const pl = enumPlacements(rows[r], g[r], 41);
+      if (pl === null || pl.length <= 1 || pl.length >= 41) continue;
+      const survivors = [];
+      for (let pi = 0; pi < pl.length; pi++) {
+        if (steps - startSteps >= budgetSteps) break;
+        const g2 = cloneGrid(g);
+        applyPlacement(g2, { isRow: true, idx: r }, pl[pi]);
+        if (propagate(g2, W, H, rows, cols, cache)) survivors.push(pl[pi]);
+      }
+      if (survivors.length === 0) return false;
+      if (survivors.length < pl.length) {
+        for (let i = 0; i < W; i++) {
+          if (g[r][i] !== -1) continue;
+          let all1 = true;
+          let all0 = true;
+          for (let si = 0; si < survivors.length; si++) {
+            if (survivors[si][i] === 1) all0 = false; else all1 = false;
+          }
+          if (all1) { g[r][i] = 1; progress = true; }
+          else if (all0) { g[r][i] = 0; progress = true; }
+        }
+        propagate(g, W, H, rows, cols, cache);
+      }
+    }
+    for (let c = 0; c < W; c++) {
+      if (steps - startSteps >= budgetSteps) break;
+      let u = 0;
+      for (let r = 0; r < H; r++) if (g[r][c] === -1) u++;
+      if (u === 0) continue;
+      for (let r = 0; r < H; r++) colBuf[r] = g[r][c];
+      const pl = enumPlacements(cols[c], colBuf, 41);
+      if (pl === null || pl.length <= 1 || pl.length >= 41) continue;
+      const survivors = [];
+      for (let pi = 0; pi < pl.length; pi++) {
+        if (steps - startSteps >= budgetSteps) break;
+        const g2 = cloneGrid(g);
+        applyPlacement(g2, { isRow: false, idx: c }, pl[pi]);
+        if (propagate(g2, W, H, rows, cols, cache)) survivors.push(pl[pi]);
+      }
+      if (survivors.length === 0) return false;
+      if (survivors.length < pl.length) {
+        for (let i = 0; i < H; i++) {
+          if (g[i][c] !== -1) continue;
+          let all1 = true;
+          let all0 = true;
+          for (let si = 0; si < survivors.length; si++) {
+            if (survivors[si][i] === 1) all0 = false; else all1 = false;
+          }
+          if (all1) { g[i][c] = 1; progress = true; }
+          else if (all0) { g[i][c] = 0; progress = true; }
+        }
+        propagate(g, W, H, rows, cols, cache);
+      }
+    }
+  }
+  return true;
 }
 
 // Pick the row/column (with 1..10 unknown cells) that has the fewest
@@ -323,6 +404,7 @@ function chooseLineBranch(g, W, H, rows, cols) {
     for (let c = 0; c < W; c++) if (g[r][c] === -1) u++;
     if (u === 0 || u > 10) continue;
     const pl = enumPlacements(rows[r], g[r], 129);
+    if (pl === null) continue;
     steps += pl.length;
     if (pl.length > 1 && pl.length < bestCount) {
       bestCount = pl.length;
@@ -336,6 +418,7 @@ function chooseLineBranch(g, W, H, rows, cols) {
     if (u === 0 || u > 10) continue;
     for (let r = 0; r < H; r++) colBuf[r] = g[r][c];
     const pl = enumPlacements(cols[c], colBuf, 129);
+    if (pl === null) continue;
     steps += pl.length;
     if (pl.length > 1 && pl.length < bestCount) {
       bestCount = pl.length;
@@ -415,6 +498,7 @@ function solvePuzzle(puz) {
   nodes = 0;
   const trialBudget = Math.min(3000, 300 + Math.floor(area / 2));
   propagate(g, W, H, puz.rows, puz.cols, cache);
+  lineProbe(g, W, H, puz.rows, puz.cols, cache, Math.floor(stepLimit * 0.25));
   probe(g, W, H, puz.rows, puz.cols, cache, trialBudget);
   let solved = null;
   if (isComplete(g)) solved = g;
